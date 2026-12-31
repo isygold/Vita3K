@@ -168,15 +168,21 @@ public final class InputOverlayDrawableJoystick
 
   public void onConfigureTouch(MotionEvent event)
   {
-    switch (event.getAction())
+    onConfigureTouch(event, 0);
+  }
+
+  public void onConfigureTouch(MotionEvent event, int pointerIndex)
+  {
+    switch (event.getActionMasked())
     {
       case MotionEvent.ACTION_DOWN:
-        mPreviousTouchX = (int) event.getX();
-        mPreviousTouchY = (int) event.getY();
+      case MotionEvent.ACTION_POINTER_DOWN:
+        mPreviousTouchX = (int) event.getX(pointerIndex);
+        mPreviousTouchY = (int) event.getY(pointerIndex);
         break;
       case MotionEvent.ACTION_MOVE:
-        int deltaX = (int) event.getX() - mPreviousTouchX;
-        int deltaY = (int) event.getY() - mPreviousTouchY;
+        int deltaX = (int) event.getX(pointerIndex) - mPreviousTouchX;
+        int deltaY = (int) event.getY(pointerIndex) - mPreviousTouchY;
         mControlPositionX += deltaX;
         mControlPositionY += deltaY;
         setBounds(new Rect(mControlPositionX, mControlPositionY,
@@ -189,8 +195,8 @@ public final class InputOverlayDrawableJoystick
         setOrigBounds(new Rect(new Rect(mControlPositionX, mControlPositionY,
                 mOuterBitmap.getIntrinsicWidth() + mControlPositionX,
                 mOuterBitmap.getIntrinsicHeight() + mControlPositionY)));
-        mPreviousTouchX = (int) event.getX();
-        mPreviousTouchY = (int) event.getY();
+        mPreviousTouchX = (int) event.getX(pointerIndex);
+        mPreviousTouchY = (int) event.getY(pointerIndex);
         break;
     }
   }

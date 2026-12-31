@@ -84,19 +84,25 @@ public final class InputOverlayDrawableButton
 
   public void onConfigureTouch(MotionEvent event)
   {
-    switch (event.getAction())
+    onConfigureTouch(event, 0);
+  }
+
+  public void onConfigureTouch(MotionEvent event, int pointerIndex)
+  {
+    switch (event.getActionMasked())
     {
       case MotionEvent.ACTION_DOWN:
-        mPreviousTouchX = (int) event.getX();
-        mPreviousTouchY = (int) event.getY();
+      case MotionEvent.ACTION_POINTER_DOWN:
+        mPreviousTouchX = (int) event.getX(pointerIndex);
+        mPreviousTouchY = (int) event.getY(pointerIndex);
         break;
       case MotionEvent.ACTION_MOVE:
-        mControlPositionX += (int) event.getX() - mPreviousTouchX;
-        mControlPositionY += (int) event.getY() - mPreviousTouchY;
+        mControlPositionX += (int) event.getX(pointerIndex) - mPreviousTouchX;
+        mControlPositionY += (int) event.getY(pointerIndex) - mPreviousTouchY;
         setBounds(mControlPositionX, mControlPositionY, getWidth() + mControlPositionX,
                 getHeight() + mControlPositionY);
-        mPreviousTouchX = (int) event.getX();
-        mPreviousTouchY = (int) event.getY();
+        mPreviousTouchX = (int) event.getX(pointerIndex);
+        mPreviousTouchY = (int) event.getY(pointerIndex);
         break;
     }
   }

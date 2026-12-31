@@ -12,7 +12,10 @@ import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.util.DisplayMetrics;
 import android.view.MotionEvent;
@@ -40,6 +43,14 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
   // wait 10 seconds without inputs before hiding
   private final static int OVERLAY_TIME_BEFORE_HIDE = 10;
+  private final static float CONTROL_SCALE_STEP = 0.05f;
+
+  private final static int POPUP_BACKGROUND_COLOR = 0xF21C1B20;
+  private final static int POPUP_BORDER_COLOR = 0x33FFFFFF;
+  private final static int POPUP_BUTTON_COLOR = 0xFF2E2C36;
+  private final static int POPUP_TEXT_COLOR = 0xFFF4EFF4;
+  private final static int POPUP_ACCENT_COLOR = 0xFFD0BCFF;
+  private final static int POPUP_TRACK_COLOR = 0xFF4A4653;
 
   private final Set<InputOverlayDrawableButton> overlayButtons = new HashSet<>();
   private final Set<InputOverlayDrawableDpad> overlayDpads = new HashSet<>();
@@ -71,6 +82,21 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
   private float mScale = 1.0f;
   private int mOpacity = 100;
   private OverlayLayout mLayout;
+  private final float mDensity;
+  private final Paint mPopupPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Rect mPopupRect = new Rect();
+  private final Rect mPopupMinusRect = new Rect();
+  private final Rect mPopupSliderRect = new Rect();
+  private final Rect mPopupPlusRect = new Rect();
+  private int mSelectedControlId = -1;
+  private boolean mPopupAboveControl = true;
+  private float mPopupPointerX = 0f;
+  private boolean mPopupTouchActive = false;
+  private int mPopupPointerId = -1;
+  private boolean mPopupSliderDragging = false;
+  private float mPopupSliderStartScale = 1f;
+  private float mPopupSliderPreviewScale = 1f;
+  private Rect mPopupSliderStartBounds;
 
   // last Time the screen was touched
   private long mlastTouchTime;
@@ -109,6 +135,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
   public InputOverlay(Context context/*, AttributeSet attrs*/)
   {
     super(context/*, attrs*/);
+    mDensity = context.getResources().getDisplayMetrics().density;
 
     // Set the on touch listener.
     // Do not register the overlay as a touch listener
@@ -250,6 +277,11 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
       {
         joystick.draw(canvas);
       }
+    }
+
+    if (mIsInEditMode && updatePopupLayout())
+    {
+      drawControlSizePopup(canvas);
     }
   }
 
@@ -410,6 +442,15 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
   {
     int action = event.getActionMasked();
 
+    if (mPopupTouchActive)
+    {
+      handlePopupTouch(event, action);
+      return true;
+    }
+
+    if (action == MotionEvent.ACTION_DOWN && handlePopupTouchDown(event))
+      return true;
+
     if (mResizingControl)
     {
       if (action == MotionEvent.ACTION_MOVE)
@@ -448,7 +489,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
     if (action == MotionEvent.ACTION_CANCEL)
     {
-      resetConfiguredControlState();
+      refreshControls();
       return true;
     }
 
@@ -473,14 +514,17 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
           {
             mButtonBeingConfigured = button;
             mConfiguredPointerId = event.getPointerId(pointerIndex);
-            mButtonBeingConfigured.onConfigureTouch(event);
+            selectControl(button.getLegacyId());
+            mButtonBeingConfigured.onConfigureTouch(event, pointerIndex);
             intersect = true;
           }
           break;
         case MotionEvent.ACTION_MOVE:
           if (mButtonBeingConfigured != null)
           {
-            mButtonBeingConfigured.onConfigureTouch(event);
+            int configuredPointerIndex = findConfiguredPointerIndex(event);
+            if (configuredPointerIndex >= 0)
+              mButtonBeingConfigured.onConfigureTouch(event, configuredPointerIndex);
             invalidate();
             return true;
           }
@@ -488,7 +532,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
         case MotionEvent.ACTION_UP:
         case MotionEvent.ACTION_POINTER_UP:
-          if (mButtonBeingConfigured == button)
+          if (mButtonBeingConfigured == button && isConfiguredPointer(event, pointerIndex))
           {
             // Persist button position by saving new place.
             saveControlPosition(mButtonBeingConfigured.getLegacyId(),
@@ -515,14 +559,17 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
           {
             mDpadBeingConfigured = dpad;
             mConfiguredPointerId = event.getPointerId(pointerIndex);
-            mDpadBeingConfigured.onConfigureTouch(event);
+            selectControl(dpad.getLegacyId());
+            mDpadBeingConfigured.onConfigureTouch(event, pointerIndex);
             intersect = true;
           }
           break;
         case MotionEvent.ACTION_MOVE:
           if (mDpadBeingConfigured != null)
           {
-            mDpadBeingConfigured.onConfigureTouch(event);
+            int configuredPointerIndex = findConfiguredPointerIndex(event);
+            if (configuredPointerIndex >= 0)
+              mDpadBeingConfigured.onConfigureTouch(event, configuredPointerIndex);
             invalidate();
             return true;
           }
@@ -530,7 +577,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
         case MotionEvent.ACTION_UP:
         case MotionEvent.ACTION_POINTER_UP:
-          if (mDpadBeingConfigured == dpad)
+          if (mDpadBeingConfigured == dpad && isConfiguredPointer(event, pointerIndex))
           {
             // Persist button position by saving new place.
             saveControlPosition(mDpadBeingConfigured.getLegacyId(),
@@ -555,21 +602,24 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
           {
             mJoystickBeingConfigured = joystick;
             mConfiguredPointerId = event.getPointerId(pointerIndex);
-            mJoystickBeingConfigured.onConfigureTouch(event);
+            selectControl(joystick.getLegacyId());
+            mJoystickBeingConfigured.onConfigureTouch(event, pointerIndex);
             intersect = true;
           }
           break;
         case MotionEvent.ACTION_MOVE:
           if (mJoystickBeingConfigured != null)
           {
-            mJoystickBeingConfigured.onConfigureTouch(event);
+            int configuredPointerIndex = findConfiguredPointerIndex(event);
+            if (configuredPointerIndex >= 0)
+              mJoystickBeingConfigured.onConfigureTouch(event, configuredPointerIndex);
             invalidate();
-            intersect = true;
+            return true;
           }
           break;
         case MotionEvent.ACTION_UP:
         case MotionEvent.ACTION_POINTER_UP:
-          if (mJoystickBeingConfigured != null)
+          if (mJoystickBeingConfigured != null && isConfiguredPointer(event, pointerIndex))
           {
             saveControlPosition(mJoystickBeingConfigured.getLegacyId(),
                     mJoystickBeingConfigured.getBounds().left,
@@ -582,7 +632,435 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
       }
     }
 
+    if (action == MotionEvent.ACTION_DOWN && !intersect && mSelectedControlId >= 0)
+    {
+      clearSelectedControl();
+      return true;
+    }
+
     return intersect;
+  }
+
+  private int findConfiguredPointerIndex(MotionEvent event)
+  {
+    return mConfiguredPointerId >= 0 ? event.findPointerIndex(mConfiguredPointerId) : -1;
+  }
+
+  private boolean isConfiguredPointer(MotionEvent event, int pointerIndex)
+  {
+    return event.getPointerId(pointerIndex) == mConfiguredPointerId;
+  }
+
+  private float dp(float value)
+  {
+    return value * mDensity;
+  }
+
+  private Rect getControlBoundsById(int controlId)
+  {
+    for (InputOverlayDrawableButton button : overlayButtons)
+    {
+      if (button.getLegacyId() == controlId)
+        return button.getBounds();
+    }
+    for (InputOverlayDrawableDpad dpad : overlayDpads)
+    {
+      if (dpad.getLegacyId() == controlId)
+        return dpad.getBounds();
+    }
+    for (InputOverlayDrawableJoystick joystick : overlayJoysticks)
+    {
+      if (joystick.getLegacyId() == controlId)
+        return joystick.getBounds();
+    }
+    return null;
+  }
+
+  private void setControlBoundsById(int controlId, Rect bounds)
+  {
+    for (InputOverlayDrawableButton button : overlayButtons)
+    {
+      if (button.getLegacyId() == controlId)
+      {
+        button.setScaledBounds(bounds);
+        return;
+      }
+    }
+    for (InputOverlayDrawableDpad dpad : overlayDpads)
+    {
+      if (dpad.getLegacyId() == controlId)
+      {
+        dpad.setScaledBounds(bounds);
+        return;
+      }
+    }
+    for (InputOverlayDrawableJoystick joystick : overlayJoysticks)
+    {
+      if (joystick.getLegacyId() == controlId)
+      {
+        joystick.setScaledBounds(bounds);
+        return;
+      }
+    }
+  }
+
+  private void selectControl(int controlId)
+  {
+    if (mSelectedControlId == controlId)
+      return;
+    mSelectedControlId = controlId;
+    resetPopupSliderState();
+    updatePopupLayout();
+    invalidate();
+  }
+
+  private void clearSelectedControl()
+  {
+    resetPopupSliderState();
+    mPopupTouchActive = false;
+    mPopupPointerId = -1;
+    mSelectedControlId = -1;
+    invalidate();
+  }
+
+  private void resetPopupSliderState()
+  {
+    mPopupSliderDragging = false;
+    mPopupSliderStartScale = 1f;
+    mPopupSliderPreviewScale = 1f;
+    mPopupSliderStartBounds = null;
+  }
+
+  private float getSelectedControlScale()
+  {
+    if (mPopupSliderDragging)
+      return mPopupSliderPreviewScale;
+    if (mResizingControl && mSelectedControlId == getConfiguredControlId())
+      return mResizeCurrentScale;
+    return mLayout != null ? mLayout.scaleFor(mSelectedControlId) : 1f;
+  }
+
+  private boolean handlePopupTouchDown(MotionEvent event)
+  {
+    if (mSelectedControlId < 0 || !updatePopupLayout())
+      return false;
+    int x = (int) event.getX(0);
+    int y = (int) event.getY(0);
+    if (!mPopupRect.contains(x, y))
+      return false;
+
+    mPopupTouchActive = true;
+    mPopupPointerId = event.getPointerId(0);
+    if (mPopupMinusRect.contains(x, y))
+      adjustSelectedControlScale(-CONTROL_SCALE_STEP);
+    else if (mPopupPlusRect.contains(x, y))
+      adjustSelectedControlScale(CONTROL_SCALE_STEP);
+    else if (mPopupSliderRect.contains(x, y))
+      beginPopupSliderDrag(mPopupPointerId, event.getX(0));
+    return true;
+  }
+
+  private void handlePopupTouch(MotionEvent event, int action)
+  {
+    if (action == MotionEvent.ACTION_MOVE)
+    {
+      if (mPopupSliderDragging)
+      {
+        int pointerIndex = event.findPointerIndex(mPopupPointerId);
+        if (pointerIndex >= 0)
+          updatePopupSliderFromX(event.getX(pointerIndex));
+      }
+      return;
+    }
+
+    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
+    {
+      int pointerId = event.getPointerId(event.getActionIndex());
+      if (pointerId != mPopupPointerId)
+        return;
+      if (mPopupSliderDragging)
+      {
+        int pointerIndex = event.findPointerIndex(mPopupPointerId);
+        if (pointerIndex >= 0)
+          updatePopupSliderFromX(event.getX(pointerIndex));
+        finishPopupSliderDrag(true);
+      }
+      mPopupTouchActive = false;
+      mPopupPointerId = -1;
+      return;
+    }
+
+    if (action == MotionEvent.ACTION_CANCEL)
+    {
+      if (mPopupSliderDragging)
+        finishPopupSliderDrag(false);
+      mPopupTouchActive = false;
+      mPopupPointerId = -1;
+    }
+  }
+
+  private void adjustSelectedControlScale(float delta)
+  {
+    if (mSelectedControlId < 0 || mLayout == null)
+      return;
+    Rect bounds = getControlBoundsById(mSelectedControlId);
+    if (bounds == null)
+      return;
+    float currentScale = mLayout.scaleFor(mSelectedControlId);
+    float newScale = Math.round((currentScale + delta) * 100f) / 100f;
+    newScale = OverlayStore.normalizeControlScale(newScale);
+    if (Math.abs(newScale - currentScale) < 0.0001f)
+      return;
+
+    Rect scaledBounds = scaleBoundsAroundCenter(bounds, currentScale, newScale);
+    commitControlTransform(mSelectedControlId, scaledBounds, newScale);
+    updatePopupLayout();
+    invalidate();
+  }
+
+  private Rect scaleBoundsAroundCenter(Rect bounds, float currentScale, float newScale)
+  {
+    float ratio = newScale / currentScale;
+    int width = Math.max(1, Math.round(bounds.width() * ratio));
+    int height = Math.max(1, Math.round(bounds.height() * ratio));
+    int centerX = bounds.centerX();
+    int centerY = bounds.centerY();
+    int left = Math.round(centerX - width / 2f);
+    int top = Math.round(centerY - height / 2f);
+    return new Rect(left, top, left + width, top + height);
+  }
+
+  private void commitControlTransform(int controlId, Rect bounds, float scale)
+  {
+    if (mLayout == null || bounds == null)
+      return;
+    LayoutBounds layoutBounds = resolveLayoutBounds();
+    float normalizedX = layoutBounds.width > 0 ? (float) bounds.left / layoutBounds.width : 0f;
+    float normalizedY = layoutBounds.height > 0 ? (float) bounds.top / layoutBounds.height : 0f;
+    OverlayLayout updatedLayout = mLayout
+            .withPosition(controlId, normalizedX, normalizedY)
+            .withScale(controlId, scale)
+            .normalized();
+    if (!updatedLayout.equals(mLayout))
+      setLayout(updatedLayout, true);
+    else
+      refreshControls();
+  }
+
+  private void beginPopupSliderDrag(int pointerId, float x)
+  {
+    if (mSelectedControlId < 0 || mLayout == null)
+      return;
+    Rect bounds = getControlBoundsById(mSelectedControlId);
+    if (bounds == null)
+      return;
+    mPopupSliderDragging = true;
+    mPopupPointerId = pointerId;
+    mPopupSliderStartBounds = new Rect(bounds);
+    mPopupSliderStartScale = mLayout.scaleFor(mSelectedControlId);
+    mPopupSliderPreviewScale = mPopupSliderStartScale;
+    updatePopupSliderFromX(x);
+  }
+
+  private void updatePopupSliderFromX(float x)
+  {
+    if (!mPopupSliderDragging || mPopupSliderStartBounds == null)
+      return;
+    float knobRadius = dp(8f);
+    float trackLeft = mPopupSliderRect.left + knobRadius;
+    float trackRight = mPopupSliderRect.right - knobRadius;
+    float fraction = trackRight > trackLeft ? (x - trackLeft) / (trackRight - trackLeft) : 0f;
+    fraction = Math.max(0f, Math.min(1f, fraction));
+    float newScale = OverlayStore.MIN_CONTROL_SCALE + fraction *
+            (OverlayStore.MAX_CONTROL_SCALE - OverlayStore.MIN_CONTROL_SCALE);
+    newScale = Math.round(newScale * 100f) / 100f;
+    newScale = OverlayStore.normalizeControlScale(newScale);
+    if (Math.abs(newScale - mPopupSliderPreviewScale) < 0.0001f)
+      return;
+
+    mPopupSliderPreviewScale = newScale;
+    Rect scaledBounds = scaleBoundsAroundCenter(
+            mPopupSliderStartBounds, mPopupSliderStartScale, newScale);
+    setControlBoundsById(mSelectedControlId, scaledBounds);
+    updatePopupLayout();
+    invalidate();
+  }
+
+  private void finishPopupSliderDrag(boolean commit)
+  {
+    if (!mPopupSliderDragging)
+      return;
+    int controlId = mSelectedControlId;
+    float newScale = mPopupSliderPreviewScale;
+    Rect startBounds = mPopupSliderStartBounds;
+    mPopupSliderDragging = false;
+    mPopupSliderStartBounds = null;
+    mPopupSliderStartScale = 1f;
+    mPopupSliderPreviewScale = 1f;
+    if (controlId < 0 || startBounds == null)
+      return;
+
+    if (commit)
+    {
+      Rect currentBounds = getControlBoundsById(controlId);
+      commitControlTransform(controlId, currentBounds != null ? currentBounds : startBounds, newScale);
+    }
+    else
+    {
+      setControlBoundsById(controlId, new Rect(startBounds));
+      invalidate();
+    }
+  }
+
+  private boolean updatePopupLayout()
+  {
+    if (mSelectedControlId < 0)
+      return false;
+    Rect controlBounds = getControlBoundsById(mSelectedControlId);
+    if (controlBounds == null)
+      return false;
+
+    LayoutBounds layoutBounds = resolveLayoutBounds();
+    int screenWidth = layoutBounds.width;
+    int screenHeight = layoutBounds.height;
+    if (screenWidth <= 0 || screenHeight <= 0)
+      return false;
+
+    int margin = Math.round(dp(8f));
+    int gap = Math.round(dp(10f));
+    int pointerSize = Math.round(dp(6f));
+    int popupWidth = Math.min(Math.round(dp(236f)), Math.max(1, screenWidth - margin * 2));
+    int popupHeight = Math.round(dp(56f));
+
+    int centerX = controlBounds.centerX();
+    int left = Math.max(margin,
+            Math.min(centerX - popupWidth / 2, screenWidth - margin - popupWidth));
+    int aboveTop = controlBounds.top - gap - popupHeight;
+    int belowTop = controlBounds.bottom + gap;
+    int top;
+    if (aboveTop >= margin)
+      top = aboveTop;
+    else if (belowTop + popupHeight <= screenHeight - margin)
+      top = belowTop;
+    else
+      top = Math.max(margin,
+              Math.min(screenHeight - margin - popupHeight, aboveTop));
+
+    mPopupRect.set(left, top, left + popupWidth, top + popupHeight);
+    mPopupAboveControl = mPopupRect.bottom <= controlBounds.top;
+
+    float minPointerX = left + dp(14f) + pointerSize;
+    float maxPointerX = left + popupWidth - dp(14f) - pointerSize;
+    mPopupPointerX = centerX;
+    if (maxPointerX >= minPointerX)
+      mPopupPointerX = Math.max(minPointerX, Math.min(mPopupPointerX, maxPointerX));
+
+    int padding = Math.round(dp(10f));
+    int buttonSize = Math.round(dp(32f));
+    int itemGap = Math.round(dp(8f));
+    int valueWidth = Math.round(dp(44f));
+    int sliderWidth = Math.max(1,
+            popupWidth - padding * 2 - buttonSize * 2 - valueWidth - itemGap * 3);
+    int centerY = top + popupHeight / 2;
+    int x = left + padding;
+    mPopupMinusRect.set(x, centerY - buttonSize / 2, x + buttonSize, centerY + buttonSize / 2);
+    x += buttonSize + itemGap;
+    mPopupSliderRect.set(x, centerY - buttonSize / 2, x + sliderWidth, centerY + buttonSize / 2);
+    x += sliderWidth + itemGap;
+    mPopupPlusRect.set(x, centerY - buttonSize / 2, x + buttonSize, centerY + buttonSize / 2);
+    return true;
+  }
+
+  private void drawControlSizePopup(Canvas canvas)
+  {
+    Paint paint = mPopupPaint;
+    float radius = dp(14f);
+    float pointerSize = dp(6f);
+
+    paint.setStyle(Paint.Style.FILL);
+    paint.setColor(POPUP_BACKGROUND_COLOR);
+    canvas.drawRoundRect(mPopupRect.left, mPopupRect.top, mPopupRect.right, mPopupRect.bottom,
+            radius, radius, paint);
+
+    paint.setStyle(Paint.Style.STROKE);
+    paint.setStrokeWidth(dp(1f));
+    paint.setColor(POPUP_BORDER_COLOR);
+    canvas.drawRoundRect(mPopupRect.left, mPopupRect.top, mPopupRect.right, mPopupRect.bottom,
+            radius, radius, paint);
+
+    Path pointer = new Path();
+    if (mPopupAboveControl)
+    {
+      pointer.moveTo(mPopupPointerX - pointerSize, mPopupRect.bottom - 1f);
+      pointer.lineTo(mPopupPointerX + pointerSize, mPopupRect.bottom - 1f);
+      pointer.lineTo(mPopupPointerX, mPopupRect.bottom + pointerSize);
+    }
+    else
+    {
+      pointer.moveTo(mPopupPointerX - pointerSize, mPopupRect.top + 1f);
+      pointer.lineTo(mPopupPointerX + pointerSize, mPopupRect.top + 1f);
+      pointer.lineTo(mPopupPointerX, mPopupRect.top - pointerSize);
+    }
+    pointer.close();
+    paint.setStyle(Paint.Style.FILL);
+    paint.setColor(POPUP_BACKGROUND_COLOR);
+    canvas.drawPath(pointer, paint);
+
+    drawPopupButton(canvas, mPopupMinusRect, "\u2212");
+    drawPopupButton(canvas, mPopupPlusRect, "+");
+
+    float scale = OverlayStore.normalizeControlScale(getSelectedControlScale());
+    float fraction = (scale - OverlayStore.MIN_CONTROL_SCALE) /
+            (OverlayStore.MAX_CONTROL_SCALE - OverlayStore.MIN_CONTROL_SCALE);
+    fraction = Math.max(0f, Math.min(1f, fraction));
+    float knobRadius = dp(8f);
+    float trackLeft = mPopupSliderRect.left + knobRadius;
+    float trackRight = mPopupSliderRect.right - knobRadius;
+    float trackY = mPopupSliderRect.exactCenterY();
+    float knobX = trackLeft + fraction * (trackRight - trackLeft);
+
+    paint.setStyle(Paint.Style.STROKE);
+    paint.setStrokeCap(Paint.Cap.ROUND);
+    paint.setStrokeWidth(dp(4f));
+    paint.setColor(POPUP_TRACK_COLOR);
+    canvas.drawLine(trackLeft, trackY, trackRight, trackY, paint);
+    paint.setColor(POPUP_ACCENT_COLOR);
+    canvas.drawLine(trackLeft, trackY, knobX, trackY, paint);
+
+    paint.setStyle(Paint.Style.FILL);
+    paint.setColor(POPUP_ACCENT_COLOR);
+    canvas.drawCircle(knobX, trackY, knobRadius, paint);
+
+    String valueText = Math.round(scale * 100f) + "%";
+    float valueCenterX = mPopupRect.right - dp(10f) - dp(44f) / 2f;
+    paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+    paint.setTextSize(dp(13f));
+    paint.setTextAlign(Paint.Align.CENTER);
+    Paint.FontMetrics fontMetrics = paint.getFontMetrics();
+    float baseline = mPopupRect.exactCenterY() - (fontMetrics.ascent + fontMetrics.descent) / 2f;
+    canvas.drawText(valueText, valueCenterX, baseline, paint);
+  }
+
+  private void drawPopupButton(Canvas canvas, Rect rect, String label)
+  {
+    Paint paint = mPopupPaint;
+    float radius = dp(8f);
+    paint.setStyle(Paint.Style.FILL);
+    paint.setColor(POPUP_BUTTON_COLOR);
+    canvas.drawRoundRect(rect.left, rect.top, rect.right, rect.bottom, radius, radius, paint);
+    paint.setStyle(Paint.Style.STROKE);
+    paint.setStrokeWidth(dp(1f));
+    paint.setColor(POPUP_BORDER_COLOR);
+    canvas.drawRoundRect(rect.left, rect.top, rect.right, rect.bottom, radius, radius, paint);
+
+    paint.setStyle(Paint.Style.FILL);
+    paint.setColor(POPUP_TEXT_COLOR);
+    paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+    paint.setTextSize(dp(18f));
+    paint.setTextAlign(Paint.Align.CENTER);
+    Paint.FontMetrics fontMetrics = paint.getFontMetrics();
+    float baseline = rect.exactCenterY() - (fontMetrics.ascent + fontMetrics.descent) / 2f;
+    canvas.drawText(label, rect.exactCenterX(), baseline, paint);
   }
 
   private boolean hasConfiguredControl()
@@ -714,26 +1192,15 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
     int controlId = getConfiguredControlId();
     Rect bounds = getConfiguredControlBounds();
     float newScale = mResizeCurrentScale;
+    resetConfiguredControlState();
 
     if (controlId >= 0 && bounds != null && mLayout != null)
     {
-      LayoutBounds layoutBounds = resolveLayoutBounds();
-      float normalizedX = layoutBounds.width > 0 ? (float) bounds.left / layoutBounds.width : 0f;
-      float normalizedY = layoutBounds.height > 0 ? (float) bounds.top / layoutBounds.height : 0f;
-      OverlayLayout updatedLayout = mLayout
-              .withPosition(controlId, normalizedX, normalizedY)
-              .withScale(controlId, newScale)
-              .normalized();
-      boolean changed = !updatedLayout.equals(mLayout);
-      resetConfiguredControlState();
-      if (changed)
-        setLayout(updatedLayout, true);
-      else
-        refreshControls();
+      commitControlTransform(controlId, new Rect(bounds), newScale);
       return;
     }
 
-    resetConfiguredControlState();
+    refreshControls();
   }
 
   private void cancelConfiguredControlResize()
@@ -857,6 +1324,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
   public void refreshControls()
   {
     resetConfiguredControlState();
+    resetPopupSliderState();
     // Remove all the overlay buttons from the HashSet.
     overlayButtons.clear();
     overlayDpads.clear();
@@ -1091,12 +1559,16 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
   public void setIsInEditMode(boolean isInEditMode)
   {
+    boolean wasInEditMode = mIsInEditMode;
     mIsInEditMode = isInEditMode;
     if (mIsInEditMode) {
       mHideOverlayButtons = false;
       mShowingOverlay = true;
+      if (!wasInEditMode)
+        clearSelectedControl();
     } else {
       resetConfiguredControlState();
+      clearSelectedControl();
     }
   }
 
