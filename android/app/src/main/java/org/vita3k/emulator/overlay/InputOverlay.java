@@ -60,6 +60,14 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
   private InputOverlayDrawableButton mButtonBeingConfigured;
   private InputOverlayDrawableDpad mDpadBeingConfigured;
   private InputOverlayDrawableJoystick mJoystickBeingConfigured;
+  private int mConfiguredPointerId = -1;
+  private boolean mResizingControl = false;
+  private int mResizePointerId1 = -1;
+  private int mResizePointerId2 = -1;
+  private float mResizeLastDistance = 0f;
+  private float mResizeStartScale = 1f;
+  private float mResizeCurrentScale = 1f;
+  private Rect mResizeStartBounds;
   private float mScale = 1.0f;
   private int mOpacity = 100;
   private OverlayLayout mLayout;
@@ -400,6 +408,50 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
   public boolean onTouchWhileEditing(MotionEvent event)
   {
+    int action = event.getActionMasked();
+
+    if (mResizingControl)
+    {
+      if (action == MotionEvent.ACTION_MOVE)
+      {
+        updateConfiguredControlResize(event);
+        return true;
+      }
+      if (action == MotionEvent.ACTION_POINTER_UP)
+      {
+        int pointerId = event.getPointerId(event.getActionIndex());
+        if (pointerId == mResizePointerId1 || pointerId == mResizePointerId2)
+        {
+          updateConfiguredControlResize(event);
+          finishConfiguredControlResize();
+        }
+        return true;
+      }
+      if (action == MotionEvent.ACTION_UP)
+      {
+        finishConfiguredControlResize();
+        return true;
+      }
+      if (action == MotionEvent.ACTION_CANCEL)
+      {
+        cancelConfiguredControlResize();
+        return true;
+      }
+      return true;
+    }
+
+    if (action == MotionEvent.ACTION_POINTER_DOWN && hasConfiguredControl())
+    {
+      if (startConfiguredControlResize(event))
+        return true;
+    }
+
+    if (action == MotionEvent.ACTION_CANCEL)
+    {
+      resetConfiguredControlState();
+      return true;
+    }
+
     int pointerIndex = event.getActionIndex();
     int fingerPositionX = (int) event.getX(pointerIndex);
     int fingerPositionY = (int) event.getY(pointerIndex);
@@ -411,15 +463,16 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
     for (InputOverlayDrawableButton button : overlayButtons)
     {
       // Determine the button state to apply based on the MotionEvent action flag.
-      switch (event.getAction() & MotionEvent.ACTION_MASK)
+      switch (action)
       {
         case MotionEvent.ACTION_DOWN:
         case MotionEvent.ACTION_POINTER_DOWN:
           // If no button is being moved now, remember the currently touched button to move.
-          if (mButtonBeingConfigured == null &&
+          if (!hasConfiguredControl() &&
                   button.getBounds().contains(fingerPositionX, fingerPositionY))
           {
             mButtonBeingConfigured = button;
+            mConfiguredPointerId = event.getPointerId(pointerIndex);
             mButtonBeingConfigured.onConfigureTouch(event);
             intersect = true;
           }
@@ -442,6 +495,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
                     mButtonBeingConfigured.getBounds().left,
                     mButtonBeingConfigured.getBounds().top);
             mButtonBeingConfigured = null;
+            mConfiguredPointerId = -1;
             intersect = true;
           }
           break;
@@ -451,15 +505,16 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
     for (InputOverlayDrawableDpad dpad : overlayDpads)
     {
       // Determine the button state to apply based on the MotionEvent action flag.
-      switch (event.getAction() & MotionEvent.ACTION_MASK)
+      switch (action)
       {
         case MotionEvent.ACTION_DOWN:
         case MotionEvent.ACTION_POINTER_DOWN:
           // If no button is being moved now, remember the currently touched button to move.
-          if (mButtonBeingConfigured == null &&
+          if (!hasConfiguredControl() &&
                   dpad.getBounds().contains(fingerPositionX, fingerPositionY))
           {
             mDpadBeingConfigured = dpad;
+            mConfiguredPointerId = event.getPointerId(pointerIndex);
             mDpadBeingConfigured.onConfigureTouch(event);
             intersect = true;
           }
@@ -482,6 +537,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
                     mDpadBeingConfigured.getBounds().left,
                     mDpadBeingConfigured.getBounds().top);
             mDpadBeingConfigured = null;
+            mConfiguredPointerId = -1;
             intersect = true;
           }
           break;
@@ -490,14 +546,15 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
     for (InputOverlayDrawableJoystick joystick : overlayJoysticks)
     {
-      switch (event.getAction())
+      switch (action)
       {
         case MotionEvent.ACTION_DOWN:
         case MotionEvent.ACTION_POINTER_DOWN:
-          if (mJoystickBeingConfigured == null &&
+          if (!hasConfiguredControl() &&
                   joystick.getBounds().contains(fingerPositionX, fingerPositionY))
           {
             mJoystickBeingConfigured = joystick;
+            mConfiguredPointerId = event.getPointerId(pointerIndex);
             mJoystickBeingConfigured.onConfigureTouch(event);
             intersect = true;
           }
@@ -518,6 +575,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
                     mJoystickBeingConfigured.getBounds().left,
                     mJoystickBeingConfigured.getBounds().top);
             mJoystickBeingConfigured = null;
+            mConfiguredPointerId = -1;
             intersect = true;
           }
           break;
@@ -525,6 +583,165 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
     }
 
     return intersect;
+  }
+
+  private boolean hasConfiguredControl()
+  {
+    return mButtonBeingConfigured != null
+            || mDpadBeingConfigured != null
+            || mJoystickBeingConfigured != null;
+  }
+
+  private int getConfiguredControlId()
+  {
+    if (mButtonBeingConfigured != null)
+      return mButtonBeingConfigured.getLegacyId();
+    if (mDpadBeingConfigured != null)
+      return mDpadBeingConfigured.getLegacyId();
+    if (mJoystickBeingConfigured != null)
+      return mJoystickBeingConfigured.getLegacyId();
+    return -1;
+  }
+
+  private Rect getConfiguredControlBounds()
+  {
+    if (mButtonBeingConfigured != null)
+      return mButtonBeingConfigured.getBounds();
+    if (mDpadBeingConfigured != null)
+      return mDpadBeingConfigured.getBounds();
+    if (mJoystickBeingConfigured != null)
+      return mJoystickBeingConfigured.getBounds();
+    return null;
+  }
+
+  private void setConfiguredControlBounds(Rect bounds)
+  {
+    if (mButtonBeingConfigured != null)
+      mButtonBeingConfigured.setScaledBounds(bounds);
+    else if (mDpadBeingConfigured != null)
+      mDpadBeingConfigured.setScaledBounds(bounds);
+    else if (mJoystickBeingConfigured != null)
+      mJoystickBeingConfigured.setScaledBounds(bounds);
+  }
+
+  private void resetConfiguredControlState()
+  {
+    mButtonBeingConfigured = null;
+    mDpadBeingConfigured = null;
+    mJoystickBeingConfigured = null;
+    mConfiguredPointerId = -1;
+    mResizingControl = false;
+    mResizePointerId1 = -1;
+    mResizePointerId2 = -1;
+    mResizeLastDistance = 0f;
+    mResizeStartScale = 1f;
+    mResizeCurrentScale = 1f;
+    mResizeStartBounds = null;
+  }
+
+  private boolean startConfiguredControlResize(MotionEvent event)
+  {
+    if (mLayout == null)
+      return false;
+    Rect bounds = getConfiguredControlBounds();
+    int controlId = getConfiguredControlId();
+    if (bounds == null || controlId < 0 || bounds.width() <= 0 || bounds.height() <= 0)
+      return false;
+
+    int newPointerIndex = event.getActionIndex();
+    int firstPointerIndex = mConfiguredPointerId >= 0
+            ? event.findPointerIndex(mConfiguredPointerId) : -1;
+    if (firstPointerIndex < 0)
+    {
+      for (int i = 0; i < event.getPointerCount(); i++)
+      {
+        if (i != newPointerIndex)
+        {
+          firstPointerIndex = i;
+          break;
+        }
+      }
+    }
+    if (firstPointerIndex < 0)
+      return false;
+
+    float dx = event.getX(newPointerIndex) - event.getX(firstPointerIndex);
+    float dy = event.getY(newPointerIndex) - event.getY(firstPointerIndex);
+    mResizePointerId1 = event.getPointerId(firstPointerIndex);
+    mResizePointerId2 = event.getPointerId(newPointerIndex);
+    mResizeLastDistance = Math.max(1f, (float) Math.hypot(dx, dy));
+    mResizeStartBounds = new Rect(bounds);
+    mResizeStartScale = mLayout.scaleFor(controlId);
+    mResizeCurrentScale = mResizeStartScale;
+    mResizingControl = true;
+    return true;
+  }
+
+  private void updateConfiguredControlResize(MotionEvent event)
+  {
+    int pointerIndex1 = event.findPointerIndex(mResizePointerId1);
+    int pointerIndex2 = event.findPointerIndex(mResizePointerId2);
+    if (pointerIndex1 < 0 || pointerIndex2 < 0 || mResizeStartBounds == null)
+      return;
+
+    float dx = event.getX(pointerIndex2) - event.getX(pointerIndex1);
+    float dy = event.getY(pointerIndex2) - event.getY(pointerIndex1);
+    float distance = (float) Math.hypot(dx, dy);
+    if (distance <= 0f)
+      return;
+
+    float ratio = distance / mResizeLastDistance;
+    mResizeLastDistance = distance;
+    float newScale = OverlayStore.normalizeControlScale(mResizeCurrentScale * ratio);
+    if (newScale == mResizeCurrentScale)
+      return;
+
+    mResizeCurrentScale = newScale;
+    float visualRatio = newScale / mResizeStartScale;
+    int width = Math.max(1, Math.round(mResizeStartBounds.width() * visualRatio));
+    int height = Math.max(1, Math.round(mResizeStartBounds.height() * visualRatio));
+    int centerX = mResizeStartBounds.centerX();
+    int centerY = mResizeStartBounds.centerY();
+    int left = Math.round(centerX - width / 2f);
+    int top = Math.round(centerY - height / 2f);
+
+    setConfiguredControlBounds(new Rect(left, top, left + width, top + height));
+    invalidate();
+  }
+
+  private void finishConfiguredControlResize()
+  {
+    int controlId = getConfiguredControlId();
+    Rect bounds = getConfiguredControlBounds();
+    float newScale = mResizeCurrentScale;
+
+    if (controlId >= 0 && bounds != null && mLayout != null)
+    {
+      LayoutBounds layoutBounds = resolveLayoutBounds();
+      float normalizedX = layoutBounds.width > 0 ? (float) bounds.left / layoutBounds.width : 0f;
+      float normalizedY = layoutBounds.height > 0 ? (float) bounds.top / layoutBounds.height : 0f;
+      OverlayLayout updatedLayout = mLayout
+              .withPosition(controlId, normalizedX, normalizedY)
+              .withScale(controlId, newScale)
+              .normalized();
+      boolean changed = !updatedLayout.equals(mLayout);
+      resetConfiguredControlState();
+      if (changed)
+        setLayout(updatedLayout, true);
+      else
+        refreshControls();
+      return;
+    }
+
+    resetConfiguredControlState();
+  }
+
+  private void cancelConfiguredControlResize()
+  {
+    if (mResizeStartBounds != null)
+      setConfiguredControlBounds(new Rect(mResizeStartBounds));
+    resetConfiguredControlState();
+    invalidate();
   }
 
   private void setDpadState(InputOverlayDrawableDpad dpad, boolean up, boolean down, boolean left,
@@ -639,6 +856,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
   public void refreshControls()
   {
+    resetConfiguredControlState();
     // Remove all the overlay buttons from the HashSet.
     overlayButtons.clear();
     overlayDpads.clear();
@@ -713,7 +931,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
             || legacyId == ButtonType.BUTTON_TOUCH_HIDE)
       scale = 0.11f;
 
-    scale *= globalScale;
+    scale *= globalScale * layout.scaleFor(legacyId);
 
     // Initialize the InputOverlayDrawableButton.
     final Bitmap defaultStateBitmap =
@@ -726,7 +944,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
     OverlayPosition position = layout.positionFor(legacyId);
     if (position == null)
-      position = new OverlayPosition(0f, 0f);
+      position = new OverlayPosition(0f, 0f, 1f);
     int drawableX = Math.round(position.getNormalizedX() * layoutBounds.width);
     int drawableY = Math.round(position.getNormalizedY() * layoutBounds.height);
 
@@ -778,7 +996,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
     // Decide scale based on button ID and user preference
     float scale = 0.35f;
 
-    scale *= globalScale;
+    scale *= globalScale * layout.scaleFor(legacyId);
 
     // Initialize the InputOverlayDrawableDpad.
     final Bitmap defaultStateBitmap =
@@ -796,7 +1014,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
     OverlayPosition position = layout.positionFor(legacyId);
     if (position == null)
-      position = new OverlayPosition(0f, 0f);
+      position = new OverlayPosition(0f, 0f, 1f);
     int drawableX = Math.round(position.getNormalizedX() * layoutBounds.width);
     int drawableY = Math.round(position.getNormalizedY() * layoutBounds.height);
 
@@ -836,7 +1054,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
     // Decide scale based on user preference
     float scale = 0.275f;
-    scale *= globalScale;
+    scale *= globalScale * layout.scaleFor(legacyId);
 
     // Initialize the InputOverlayDrawableJoystick.
     final Bitmap bitmapOuter =
@@ -846,7 +1064,7 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
 
     OverlayPosition position = layout.positionFor(legacyId);
     if (position == null)
-      position = new OverlayPosition(0f, 0f);
+      position = new OverlayPosition(0f, 0f, 1f);
     int drawableX = Math.round(position.getNormalizedX() * layoutBounds.width);
     int drawableY = Math.round(position.getNormalizedY() * layoutBounds.height);
 
@@ -877,6 +1095,8 @@ public final class InputOverlay extends SurfaceView implements OnTouchListener
     if (mIsInEditMode) {
       mHideOverlayButtons = false;
       mShowingOverlay = true;
+    } else {
+      resetConfiguredControlState();
     }
   }
 

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,32 +74,43 @@ internal fun OverlayEditorPalette(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
-                    onClick = onReset,
-                    modifier = Modifier.weight(1f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Default.Restore, contentDescription = null)
-                    Text(
-                        text = stringResource(R.string.action_reset),
-                        modifier = Modifier.padding(start = 6.dp)
-                    )
+                    OutlinedButton(
+                        onClick = onReset,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Restore, contentDescription = null)
+                        Text(
+                            text = stringResource(R.string.action_reset),
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onDone,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Done, contentDescription = null)
+                        Text(
+                            text = stringResource(R.string.action_done),
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
                 }
-                FilledTonalButton(
-                    onClick = onDone,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Done, contentDescription = null)
-                    Text(
-                        text = stringResource(R.string.action_done),
-                        modifier = Modifier.padding(start = 6.dp)
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.emulation_controls_editor_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
         }
     }

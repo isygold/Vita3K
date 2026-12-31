@@ -123,6 +123,15 @@ public final class InputOverlayDrawableButton
     mPressedStateBitmap.setBounds(left, top, right, bottom);
   }
 
+  public void setScaledBounds(Rect bounds)
+  {
+    setBounds(bounds.left, bounds.top, bounds.right, bounds.bottom);
+    mControlPositionX = bounds.left;
+    mControlPositionY = bounds.top;
+    mWidth = bounds.width();
+    mHeight = bounds.height();
+  }
+
   public void setOpacity(int value)
   {
     mDefaultStateBitmap.setAlpha(value);

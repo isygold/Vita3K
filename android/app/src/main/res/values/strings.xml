@@ -227,6 +227,7 @@
     <string name="emulation_controls_done">Done</string>
     <string name="emulation_controls_reset_layout">Reset Layout</string>
     <string name="emulation_controls_editor_title">Edit Controls</string>
+    <string name="emulation_controls_editor_hint">Drag controls to move them. Place one finger on a control and pinch with a second finger to resize it.</string>
     <string name="emulation_runtime_note">Some settings take effect after restarting the game.</string>
     <string name="settings_restart_required_title">Restart Required</string>
     <string name="settings_restart_required_summary">Some changes need an app restart to fully take effect.</string>

@@ -9,10 +9,14 @@ import org.vita3k.emulator.R
 
 data class OverlayPosition(
     val normalizedX: Float,
-    val normalizedY: Float
+    val normalizedY: Float,
+    val scale: Float = 1f
 )
 
 object OverlayStore {
+    const val MIN_CONTROL_SCALE = 0.5f
+    const val MAX_CONTROL_SCALE = 2.0f
+
     private const val PREFS_NAME = "overlay_settings"
     private const val LEGACY_PREFS_SUFFIX = "_preferences"
     private const val GLOBAL_SCOPE = "global"
@@ -26,6 +30,7 @@ object OverlayStore {
     private const val KEY_LAYOUT_PREFIX = "layout"
     private const val KEY_POSITION_X_SUFFIX = ":x"
     private const val KEY_POSITION_Y_SUFFIX = ":y"
+    private const val KEY_POSITION_SCALE_SUFFIX = ":scale"
 
     private data class OverlayPositionDefaults(
         val buttonType: Int,
@@ -53,6 +58,10 @@ object OverlayStore {
         OverlayPositionDefaults(InputOverlay.ButtonType.BUTTON_TOUCH_HIDE, R.integer.BUTTON_TOUCH_HIDE_X, R.integer.BUTTON_TOUCH_HIDE_Y),
         OverlayPositionDefaults(InputOverlay.ButtonType.BUTTON_TOUCH_SWITCH, R.integer.BUTTON_TOUCH_SWITCH_X, R.integer.BUTTON_TOUCH_SWITCH_Y)
     )
+
+    @JvmStatic
+    fun normalizeControlScale(scale: Float): Float =
+        if (scale.isFinite()) scale.coerceIn(MIN_CONTROL_SCALE, MAX_CONTROL_SCALE) else 1f
 
     @JvmStatic
     fun normalizeScopeId(scopeId: String?): String = scopeId.orEmpty().trim()
@@ -261,7 +270,13 @@ object OverlayStore {
                 normalizedY = prefs.getFloat(
                     positionKey(scopeId, entry.buttonType, KEY_POSITION_Y_SUFFIX),
                     fallbackPosition.normalizedY
-                ).coerceNormalizedCoordinate()
+                ).coerceNormalizedCoordinate(),
+                scale = normalizeControlScale(
+                    prefs.getFloat(
+                        positionKey(scopeId, entry.buttonType, KEY_POSITION_SCALE_SUFFIX),
+                        fallbackPosition.scale
+                    )
+                )
             )
         }
         return OverlayLayout(positions).normalized()
@@ -308,7 +323,8 @@ object OverlayStore {
             val rawY = legacyPrefs.getFloat(legacyPositionKey(entry.buttonType, "-Y"), fallbackPosition.normalizedY * height)
             entry.buttonType to OverlayPosition(
                 normalizedX = if (width > 0f) (rawX / width).coerceNormalizedCoordinate() else fallbackPosition.normalizedX,
-                normalizedY = if (height > 0f) (rawY / height).coerceNormalizedCoordinate() else fallbackPosition.normalizedY
+                normalizedY = if (height > 0f) (rawY / height).coerceNormalizedCoordinate() else fallbackPosition.normalizedY,
+                scale = fallbackPosition.scale
             )
         }
         return OverlayLayout(positions).normalized()
@@ -323,8 +339,10 @@ object OverlayStore {
             val position = layout.positionFor(entry.buttonType) ?: OverlayPosition(0f, 0f)
             editor.putFloat(positionKey(scopeId, entry.buttonType, KEY_POSITION_X_SUFFIX), position.normalizedX)
             editor.putFloat(positionKey(scopeId, entry.buttonType, KEY_POSITION_Y_SUFFIX), position.normalizedY)
+            editor.putFloat(positionKey(scopeId, entry.buttonType, KEY_POSITION_SCALE_SUFFIX), position.scale)
             editor.remove(scopePrefix(scopeId) + ":" + KEY_LAYOUT_PREFIX + ":portrait:" + entry.buttonType + KEY_POSITION_X_SUFFIX)
             editor.remove(scopePrefix(scopeId) + ":" + KEY_LAYOUT_PREFIX + ":portrait:" + entry.buttonType + KEY_POSITION_Y_SUFFIX)
+            editor.remove(scopePrefix(scopeId) + ":" + KEY_LAYOUT_PREFIX + ":portrait:" + entry.buttonType + KEY_POSITION_SCALE_SUFFIX)
         }
     }
 
@@ -336,8 +354,10 @@ object OverlayStore {
         defaultEntries.forEach { entry ->
             editor.remove(positionKey(scopeId, entry.buttonType, KEY_POSITION_X_SUFFIX))
             editor.remove(positionKey(scopeId, entry.buttonType, KEY_POSITION_Y_SUFFIX))
+            editor.remove(positionKey(scopeId, entry.buttonType, KEY_POSITION_SCALE_SUFFIX))
             editor.remove(scopePrefix(scopeId) + ":" + KEY_LAYOUT_PREFIX + ":portrait:" + entry.buttonType + KEY_POSITION_X_SUFFIX)
             editor.remove(scopePrefix(scopeId) + ":" + KEY_LAYOUT_PREFIX + ":portrait:" + entry.buttonType + KEY_POSITION_Y_SUFFIX)
+            editor.remove(scopePrefix(scopeId) + ":" + KEY_LAYOUT_PREFIX + ":portrait:" + entry.buttonType + KEY_POSITION_SCALE_SUFFIX)
         }
     }
 

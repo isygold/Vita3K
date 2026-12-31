@@ -278,6 +278,21 @@ public final class InputOverlayDrawableJoystick
     mOuterBitmap.setBounds(bounds);
   }
 
+  public void setScaledBounds(Rect bounds)
+  {
+    setBounds(bounds);
+    mControlPositionX = bounds.left;
+    mControlPositionY = bounds.top;
+    mVirtBounds = new Rect(bounds);
+    mOrigBounds = new Rect(bounds);
+    int innerSize = Math.round(bounds.width() / 1.375f);
+    Rect innerRect = new Rect(0, 0, innerSize, innerSize);
+    mDefaultStateInnerBitmap.setBounds(innerRect);
+    mPressedStateInnerBitmap.setBounds(innerRect);
+    mBoundsBoxBitmap.setBounds(bounds);
+    SetInnerBounds();
+  }
+
   public void setOpacity(int value)
   {
     mOpacity = value;
